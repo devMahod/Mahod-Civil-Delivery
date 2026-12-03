@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using MahodAI.Civil3D.Plugin.CivilDelivery.Sections.Services;
 using MahodAI.CivilDelivery.Shared;
 
 namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
@@ -29,7 +30,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             }
             catch (Exception ex) when (IsRecoverable(ex))
             {
-                Report(context, ex);
+                // The tool is the one whose code registered the handler (BOQ and Typical Sections use this guard too).
+                Report(context, ex, ToolOf(action.Method.DeclaringType), null);
             }
         }
 
@@ -47,7 +49,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             {
                 if (e.Handled || !ShouldHandleDispatcherException(e.Exception)) return;
                 e.Handled = true;
-                Report(context, e.Exception);
+                Report(context, e.Exception, ToolOf(window.GetType()), null);
             };
             void Register()
             {
@@ -101,6 +103,46 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             return exception.InnerException != null && HasUiFrame(exception.InnerException);
         }
 
+        /// <summary>
+        /// The usage tool a guarded piece of UI belongs to, by its namespace: Mahod BOQ and Mahod Typical Sections
+        /// share this guard with Civil Delivery (their own repositories, compiled into MahodAI beside it).
+        /// </summary>
+        internal static string ToolOf(Type? type) => ToolOfNamespace(type?.Namespace) ?? CivilDeliveryUsage.Tool;
+
+        /// <summary>
+        /// The tool whose code ran nearest the handler when <paramref name="exception"/> was thrown (its outermost
+        /// frame of ours): a BOQ button that failed inside a shared Civil Delivery service is a BOQ failure.
+        /// </summary>
+        internal static string ToolOf(Exception exception)
+        {
+            string? tool = null;
+            try
+            {
+                foreach (var frame in new StackTrace(exception, false).GetFrames())
+                {
+                    var type = frame.GetMethod()?.DeclaringType;
+                    if (type == null || type.Assembly != typeof(UiGuard).Assembly) continue;
+                    tool = ToolOfNamespace(type.Namespace) ?? tool;
+                }
+            }
+            catch
+            {
+                // Best effort: the frames only name the tool.
+            }
+            return tool ?? CivilDeliveryUsage.Tool;
+        }
+
+        private static string? ToolOfNamespace(string? ns)
+        {
+            if (Within(ns, "MahodAI.Civil3D.Plugin.Boq")) return "boq";
+            if (Within(ns, "MahodAI.Civil3D.Plugin.TypicalSections")) return "typicalsections";
+            if (Within(ns, "MahodAI.Civil3D.Plugin.CivilDelivery")) return CivilDeliveryUsage.Tool;
+            return null;
+
+            static bool Within(string? name, string root) =>
+                name != null && (name == root || name.StartsWith(root + ".", StringComparison.Ordinal));
+        }
+
         /// <summary>Tests replace the message box with a collector; production never sets this.</summary>
         internal static Action<string, Exception>? ReportOverride { get; set; }
 
@@ -119,7 +161,18 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             }
         }
 
-        public static void Report(string context, Exception ex)
+        public static void Report(string context, Exception ex) => Report(context, ex, null, null);
+
+        /// <summary>
+        /// Shows the failure and records it: <c>ui_errors.log</c>, and MahodAI's tool error log
+        /// (<c>CivilDeliveryUsage.Failed</c>) under <paramref name="tool"/>, once.
+        /// </summary>
+        /// <param name="tool">
+        /// The usage tool id (<c>civildelivery</c>, <c>boq</c>, <c>typicalsections</c>); null = the product whose code
+        /// was running nearest the handler when it threw (<see cref="ToolOf(Exception)"/>).
+        /// </param>
+        /// <param name="action">The usage action that failed; null = <see cref="CivilDeliveryUsage.UiAction"/>.</param>
+        public static void Report(string context, Exception ex, string? tool, string? action)
         {
             var overrideSink = ReportOverride;
             if (overrideSink != null)
@@ -129,6 +182,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             }
 
             Record(context, ex);
+            CivilDeliveryUsage.Failed(tool ?? ToolOf(ex), action ?? CivilDeliveryUsage.UiAction,
+                $"אירעה שגיאה בפעולה '{context}'. {ex.Message}", ex);
 
             try
             {

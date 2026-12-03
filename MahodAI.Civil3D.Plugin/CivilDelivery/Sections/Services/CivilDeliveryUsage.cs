@@ -57,14 +57,76 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Sections.Services
         internal const string SetupAction = "civildelivery_setup";
         internal const string SectionsAction = "civildelivery_sections";
 
+        // Failures shown in the palette or a dialog outside a workflow step (MahodAI's tool error log, 2026-12-03).
+        internal const string EstimateBuildAction = "civildelivery_estimate_build";
+        internal const string EstimateExportAction = "civildelivery_estimate_export";
+        internal const string PaletteAction = "civildelivery_palette";
+        internal const string UiAction = "ui_action";
+
+        /// <summary>
+        /// Exception.Data key of a failure already in the tool error log. The same literal in BoqUsage and
+        /// TypicalSectionsUsage (their own repositories): whichever product records a thrown failure first marks it,
+        /// and the guard or panel that later shows it does not record it again.
+        /// </summary>
+        internal const string RecordedKey = "MahodAI.ToolErrorRecorded";
+
+        /// <summary>How long after a step recorded its own failure a display of a failure is taken as that same one.</summary>
+        private const long StepFailureEchoMs = 5000;
+
         [ThreadStatic] private static Operation? _current;
+
+        // When a workflow step on this thread last recorded itself as failed (Environment.TickCount64; 0 = none pending).
+        [ThreadStatic] private static long _stepFailedAt;
 
         /// <summary>Starts timing one workflow step on this thread; dispose it when the step returns or throws.</summary>
         internal static Operation Begin(string action)
         {
             var op = new Operation(action, _current);
             _current = op;
+            _stepFailedAt = 0;
             return op;
+        }
+
+        /// <summary>
+        /// A failure the engineer was just shown (a message box, the status line, a refusal on the command line),
+        /// reported to MahodAI's tool error log (<c>MahodUsage.Fail</c>): inside a typed MHD_* command of this tool it
+        /// marks that command failed with <paramref name="message"/>; inside a chat tool call nothing (the chat
+        /// executor records it); from the palette or a dialog a failed <paramref name="action"/> with its error record.
+        /// Never throws. Only the MahodAI build has the error log (MAHOD_IN_PLUGIN); elsewhere it does nothing.
+        /// </summary>
+        internal static void Failed(string action, string? message, Exception? exception = null) =>
+            Failed(Tool, action, message, exception);
+
+        /// <summary>
+        /// As the overload above, for another tool that shares this UI code (BOQ and
+        /// Typical Sections report through <c>UiGuard</c>). Each failure is recorded once: an exception already
+        /// recorded where it happened (marked <see cref="RecordedKey"/> in its Data) is not recorded again where it is
+        /// shown, and a failure that a workflow step recorded itself a moment ago on this thread
+        /// (<see cref="Operation"/>, <see cref="Step"/>) is the one being shown.
+        /// </summary>
+        internal static void Failed(string tool, string action, string? message, Exception? exception)
+        {
+            try
+            {
+                if (exception != null && exception.Data.Contains(RecordedKey)) return;
+                if (TakeStepFailure()) return;
+#if MAHOD_IN_PLUGIN
+                MahodUsage.Fail(tool, action, message, exception);
+#endif
+                if (exception != null) exception.Data[RecordedKey] = true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("CivilDeliveryUsage.Failed: " + ex.Message);
+            }
+        }
+
+        private static bool TakeStepFailure()
+        {
+            var at = _stepFailedAt;
+            if (at == 0) return false;
+            _stepFailedAt = 0;
+            return Environment.TickCount64 - at <= StepFailureEchoMs;
         }
 
         /// <summary>One section or estimate step finished (<paramref name="ok"/> = completed, else failed).</summary>
@@ -125,6 +187,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Sections.Services
         private static void Record(string action, bool ok, long elapsedMs)
         {
             if (MahodUsage.AmbientDoor == MahodUsage.Chat) return;
+            if (!ok) _stepFailedAt = Math.Max(1, Environment.TickCount64);   // its failure is recorded; Failed must not echo it
             MahodUsage.Action(Tool, action, ok ? MahodUsage.Completed : MahodUsage.Failed, elapsedMs,
                 MahodUsage.DoorOr(MahodUsage.Palette));
         }

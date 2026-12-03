@@ -35,6 +35,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (!CivilRuntime.IsCivilAvailable())
             {
                 ed.WriteMessage("\n" + CivilDeliveryCommandNames.Setup + " דורש Civil 3D.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, CivilDeliveryCommandNames.Setup + " דורש Civil 3D.");
                 return;
             }
 
@@ -45,6 +46,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage($"\nפרופיל '{loaded.ProfileSource}' לא נמצא או אינו תקין:\n");
                 foreach (var f in loaded.Findings)
                     ed.WriteMessage($"  [{f.Severity}] {f.Code}: {f.Title}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, ProfileNotLoaded(loaded));
                 return;
             }
 
@@ -84,6 +86,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nהסריקה נכשלה: {ex.Message}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, "הסריקה נכשלה: " + ex.Message, ex);
                 return false;
             }
 
@@ -100,6 +103,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                                 "אין צורך לפתוח את קובץ ה-CL לבדו או לצרף אותו כ-XREF.\n" +
                                 "אם קווי ה-CL נמצאים במודל עצמו או ב-XREF שכבר מצורף אליו, " +
                                 "ודא שהם זמינים וחוצים תוואי, ואז הרץ שוב 'הגדרת פרויקט' (" + CivilDeliveryCommandNames.Setup + ") באותו מודל.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, "לא נמצאו שכבות מועמדות ל-CL בשרטוט הזה.");
                 return false;
             }
 
@@ -133,6 +137,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (scan.Alignments.Count == 0)
             {
                 ed.WriteMessage("\nאין תוואים בשרטוט — לא ניתן להשלים הגדרה.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, "אין תוואים בשרטוט — לא ניתן להשלים הגדרה.");
                 return false;
             }
             if (scan.Alignments.Count == 1)
@@ -170,6 +175,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage(
                     "\nהגדרה חלקית לא נשמרה: אין משטחים/קורידורים/רשתות זמינים לדגימה. " +
                     "טען לפחות מקור חתך אחד והרץ " + CivilDeliveryCommandNames.Setup + " שוב.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction,
+                    "הגדרה חלקית לא נשמרה: אין משטחים/קורידורים/רשתות זמינים לדגימה.");
                 return false;
             }
             else
@@ -254,9 +261,14 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nשמירת הפרופיל נכשלה: {ex.Message}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SetupAction, "שמירת הפרופיל נכשלה: " + ex.Message, ex);
                 return false;
             }
         }
+
+        /// <summary>What the engineer read when the project profile did not load (its findings), without its path.</summary>
+        internal static string ProfileNotLoaded(ActiveProjectProfileService.ActiveLoadResult loaded) =>
+            "פרופיל הפרויקט לא נמצא או אינו תקין: " + string.Join("; ", loaded.Findings.Select(f => f.Code + ": " + f.Title));
 
         /// <summary>Reads a comma/space separated list of 1-based indices from the command line.</summary>
         private static List<int> PromptIndexList(Editor ed, string prompt, int max, bool allowZero = false)

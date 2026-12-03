@@ -47,6 +47,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage($"\nפרופיל '{loaded.ProfileSource}' לא נטען:\n");
                 foreach (var f in loaded.Findings)
                     ed.WriteMessage($"  [{f.Severity}] {f.Code}: {f.Title}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction, MhdSetupCommand.ProfileNotLoaded(loaded));
                 return;
             }
             var profile = loaded.Profile;
@@ -60,6 +61,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                                 $"{sourceReadiness.Detail}\n");
                 if (sourceReadiness.CanSaveAndResume)
                     ed.WriteMessage("שמור את השרטוט במפורש והרץ " + CivilDeliveryCommandNames.Estimate + " שוב; הפקודה אינה שומרת קבצים בשקט.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction,
+                    "סריקת האומדן לא התחילה: " + sourceReadiness.Title + " — " + sourceReadiness.Detail);
                 return;
             }
 
@@ -101,6 +104,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (scan.Records.Count == 0)
             {
                 ed.WriteMessage("\nלא נמצאה גיאומטריה מדידה בשרטוט הזה (פוליליינים/קווים/האצ'ים/בלוקים).\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction,
+                    "לא נמצאה גיאומטריה מדידה בשרטוט הזה (פוליליינים/קווים/האצ'ים/בלוקים).");
                 return;
             }
 
@@ -111,6 +116,9 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (catalog.Snapshot == null)
             {
                 ed.WriteMessage("\nהמחירון לא נטען/לא אומת — אי אפשר לבנות אומדן מתומחר.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateBuildAction,
+                    "המחירון לא נטען/לא אומת — אי אפשר לבנות אומדן מתומחר. " +
+                    string.Join("; ", catalog.Findings.Select(f => f.Code + ": " + f.Title)));
                 return;
             }
             ed.WriteMessage($"\nמחירון: {catalog.Snapshot.SnapshotId} ({catalog.Snapshot.Items.Count} פריטים, " +
@@ -143,6 +151,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                         if (!reloaded.IsUsable || reloaded.Profile == null)
                         {
                             ed.WriteMessage("\nהפרופיל שנשמר לא נטען מחדש באופן תקין — האומדן נחסם.\n");
+                            CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction,
+                                "הפרופיל שנשמר לא נטען מחדש באופן תקין — האומדן נחסם.");
                             return;
                         }
                         profile = reloaded.Profile;
@@ -175,6 +185,9 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage("\nהייצוא נעצר: האומדן הוא טיוטת ביקורת ועדיין יש שורות או ממצאים לא פתורים.\n");
                 foreach (var reason in EstimatePreflightPolicy.ExportBlockingReasons(estimate))
                     ed.WriteMessage($"  ! {reason}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateExportAction,
+                    "הייצוא נעצר: האומדן הוא טיוטת ביקורת ועדיין יש שורות או ממצאים לא פתורים. " +
+                    string.Join("; ", EstimatePreflightPolicy.ExportBlockingReasons(estimate).Take(3)));
                 return;
             }
 
@@ -335,6 +348,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             {
                 CivilDeliverySession.ClearEstimateContext();
                 ed.WriteMessage($"\nשמירת המיפויים נכשלה: {ex.Message}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction, "שמירת המיפויים נכשלה: " + ex.Message, ex);
                 return false;
             }
         }

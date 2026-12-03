@@ -44,6 +44,9 @@ public partial class CivilDeliveryControl
             if (readiness.IsReady) return true;
             if (!readiness.CanSaveAndResume || _resumingWorkflowSave)
             {
+                MahodAI.Civil3D.Plugin.CivilDelivery.Sections.Services.CivilDeliveryUsage.Failed(
+                    MahodAI.Civil3D.Plugin.CivilDelivery.Sections.Services.CivilDeliveryUsage.PaletteAction,
+                    "לא ניתן להמשיך ל" + operation + ": " + readiness.Detail);
                 RtlMessageBox.Show("לא ניתן להמשיך ל" + operation + ":\n\n" + readiness.Detail +
                     "\n\nשמור את השרטוט ובדוק שהשמירה הסתיימה לפני ניסיון נוסף.",
                     "הפעולה טרם התחילה", MessageBoxButton.OK, MessageBoxImage.Warning);

@@ -452,6 +452,14 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             }
 
             _lastEstimateFreshnessReason = reason;
+            // Refused after the button was pressed: the build and the exports under their own action names.
+            var action = operation switch
+            {
+                "בניית האומדן" => CivilDeliveryUsage.EstimateBuildAction,
+                "ייצוא האומדן" or "ייצוא טיוטה מתומחרת" => CivilDeliveryUsage.EstimateExportAction,
+                _ => CivilDeliveryUsage.PaletteAction,
+            };
+            CivilDeliveryUsage.Failed(action, operation + " נעצרה — הסריקה אינה עדכנית: " + reason);
             SetStatus(operation + " נעצרה — הסריקה אינה עדכנית");
             RtlMessageBox.Show(
                 reason + "\n\nיש להריץ סריקת כמויות חדשה.",
@@ -1447,9 +1455,12 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             catch { return null; }
         }
 
-        private void ShowError(string title, Exception ex)
+        /// <param name="action">The usage action that failed (MahodAI's tool error log); a workflow step that
+        /// already recorded its own failure is not recorded twice (<c>CivilDeliveryUsage.Failed</c>).</param>
+        private void ShowError(string title, Exception ex, string action = CivilDeliveryUsage.PaletteAction)
         {
             UiGuard.Record(title, ex);
+            CivilDeliveryUsage.Failed(action, title + ": " + ex.Message, ex);
             Log($"{title}: {ex.Message}");
             SetStatus(title + " נכשל");
             RtlMessageBox.Show(ex.Message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -1638,7 +1649,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                 RefreshDashboard(); RefreshGates();
                 SetStatus("מקורות הפרויקט נשמרו — כעת לחץ תכנון חתכים");
             }
-            catch (Exception ex) { ShowError("הגדרת פרויקט", ex); }
+            catch (Exception ex) { ShowError("הגדרת פרויקט", ex, CivilDeliveryUsage.SetupAction); }
         }
 
         private void OnPlan(object sender, RoutedEventArgs e)
@@ -1658,7 +1669,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                 // The profile file is the engineer's contract - reread it every run so
                 // an updated profile never waits for a Civil restart (bit us live, 31/08).
                 ReloadProfile();
-                if (_profile == null) return;
+                if (_profile == null) { ReportProfileUnusable(CivilDeliveryUsage.PlanAction, "תכנון חתכים"); return; }
                 SetStatus("מריץ תכנון…");
                 if (!TryClearPreview("תכנון")) return;
                 using var log = new StageLog("ui_plan");
@@ -1695,7 +1706,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             catch (Exception ex)
             {
                 ResetDisplayedSectionPlanAttempt();
-                ShowError("תכנון", ex);
+                ShowError("תכנון", ex, CivilDeliveryUsage.PlanAction);
             }
             finally { _sections.Log = null; RefreshGates(); }
         }
@@ -2007,7 +2018,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                 SetStatus("בדיקת גאומטריה אבחונית בלבד (לא אישור ולא תוצר סופי) — " +
                           selected.SectionId);
             }
-            catch (Exception ex) { ShowError("בדיקת גאומטריה", ex); }
+            catch (Exception ex) { ShowError("בדיקת גאומטריה", ex, CivilDeliveryUsage.PreviewAction); }
             finally
             {
                 // ShowPreview clears the previous transient before sampling the next
@@ -2156,7 +2167,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             catch (Exception ex)
             {
                 ResetDisplayedSectionApplyAttempt(preferredRecordId);
-                ShowError("החלה", ex);
+                ShowError("החלה", ex, CivilDeliveryUsage.ApplyAction);
             }
             finally { _sections.Log = null; RefreshGates(); }
         }
@@ -2241,7 +2252,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             catch (Exception ex)
             {
                 ResetDisplayedSectionApplyAttempt(record.RecordId);
-                ShowError("החלת חתך נבחר", ex);
+                ShowError("החלת חתך נבחר", ex, CivilDeliveryUsage.ApplyAction);
             }
             finally { _sections.Log = null; RefreshGates(); }
         }
@@ -2292,7 +2303,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             {
                 ResetDisplayedSectionVerification(
                     restoreApplyBaseline: true, preferredRecordId);
-                ShowError("אימות", ex);
+                ShowError("אימות", ex, CivilDeliveryUsage.VerifyAction);
             }
             finally { RefreshGates(); }
         }
@@ -2696,7 +2707,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             // palette continuation. Disposed before the trace; it never writes, resets DBMOD, saves or closes.
             using var databaseProbe = ScanDatabaseChangeProbe.Attach(doc);
             EstimateScanTrace.Step("profile.reload", ReloadProfile);
-            if (_profile == null) return;
+            if (_profile == null) { ReportProfileUnusable(CivilDeliveryUsage.EstimateAction, "סריקת כמויות"); return; }
             // Measurement precedes scope decisions. The extractor records real
             // supported geometry plus unresolved scope/source findings; it does not
             // approve sources or treat undecided earthworks as zero/excluded.
@@ -2751,9 +2762,18 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                 "סריקת האומדן לא התחילה",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
+            CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateAction,
+                "סריקת האומדן לא התחילה: " + prefix + readiness.Title + " — " + readiness.Detail);
             SetStatus("הסריקה לא התחילה — " + readiness.Title);
             QuantityDetail.Text = readiness.Title + Environment.NewLine + readiness.Detail;
         }
+
+        /// <summary>
+        /// An action button pressed while the project profile is missing or invalid (<see cref="ReloadProfile"/> has just
+        /// put why on the panel): refused, so recorded as a failure in MahodAI's tool error log.
+        /// </summary>
+        private void ReportProfileUnusable(string action, string operation) =>
+            CivilDeliveryUsage.Failed(action, operation + " חסום — " + ProjectLine.Text + ": " + ProfileSummary.Text);
 
         private void RunEstimateScan(Document doc)
         {
@@ -2876,7 +2896,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                             ? $"נמדדו {_scan.Records.Count} רשומות — אפשר להפיק כתב כמויות לפי כללים; מה שדורש החלטה מסומן בתוך הקובץ"
                             : $"נמדדו {_scan.Records.Count} רשומות — {blockers.Count} ממצאים לעיון לפני אומדן סופי");
             }
-            catch (Exception ex) { ShowError("סריקה", ex); }
+            catch (Exception ex) { ShowError("סריקה", ex, CivilDeliveryUsage.EstimateAction); }
             finally { _estimate.Log = null; RefreshGates(); }
         }
 
@@ -3630,7 +3650,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
             {
                 ResetDisplayedSectionVerification(
                     restoreApplyBaseline: true, row.Record.RecordId);
-                ShowError("אימות חתך נבחר", ex);
+                ShowError("אימות חתך נבחר", ex, CivilDeliveryUsage.VerifyAction);
             }
             finally { _sections.Log = null; RefreshGates(); }
         }
@@ -3771,6 +3791,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                 var catalog = _estimate.LoadCatalog(_profile, _scan.ProfileSource);
                 if (catalog.Snapshot == null)
                 {
+                    CivilDeliveryUsage.Failed(CivilDeliveryUsage.EstimateBuildAction,
+                        "המחירון לא נטען: " + string.Join("; ", catalog.Findings.Select(f => f.Title)));
                     RtlMessageBox.Show(string.Join("\n", catalog.Findings.Select(f => f.Title)),
                         "המחירון לא נטען", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
@@ -3792,7 +3814,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                         : "אין עדיין שורות שניתן לתמחר — בחר קבוצה והשלם שיוך, מחיר ובדיקת מדידה");
                 RebuildQuantityRows();
             }
-            catch (Exception ex) { ShowError("בניית אומדן", ex); }
+            catch (Exception ex) { ShowError("בניית אומדן", ex, CivilDeliveryUsage.EstimateBuildAction); }
             finally { RefreshGates(); }
         }
 
@@ -3814,7 +3836,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.UI
                     Process.Start(new ProcessStartInfo(written.XlsxPath) { UseShellExecute = true });
                 }
             }
-            catch (Exception ex) { ShowError("ייצוא", ex); }
+            catch (Exception ex) { ShowError("ייצוא", ex, CivilDeliveryUsage.EstimateExportAction); }
         }
 
         private void OnTrace(object sender, RoutedEventArgs e)

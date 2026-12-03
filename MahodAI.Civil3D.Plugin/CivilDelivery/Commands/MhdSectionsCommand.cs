@@ -36,6 +36,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (!CivilRuntime.IsCivilAvailable())
             {
                 ed.WriteMessage("\n" + CivilDeliveryCommandNames.Sections + " דורש Civil 3D — הפקודה אינה זמינה ב-AutoCAD רגיל.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction,
+                    CivilDeliveryCommandNames.Sections + " דורש Civil 3D — הפקודה אינה זמינה ב-AutoCAD רגיל.");
                 return;
             }
 
@@ -46,6 +48,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage($"\nפרופיל פרויקט '{loaded.ProfileSource}' לא נטען:\n");
                 foreach (var f in loaded.Findings)
                     ed.WriteMessage($"  [{f.Severity}] {f.Code}: {f.Title}\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction, MhdSetupCommand.ProfileNotLoaded(loaded));
                 return;
             }
             var profile = loaded.Profile;
@@ -88,6 +91,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 else
                 {
                     ed.WriteMessage("\nהפרופיל שנשמר לא נטען מחדש באופן תקין — PLAN נחסם.\n");
+                    CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction,
+                        "הפרופיל שנשמר לא נטען מחדש באופן תקין — PLAN נחסם.");
                     return;
                 }
             }
@@ -105,6 +110,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nPLAN נכשל: {ex.Message}\n");
+                // Not recorded twice: the PLAN step recorded its own failure (CivilDeliveryUsage.Operation).
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.PlanAction, "PLAN נכשל: " + ex.Message, ex);
                 return;
             }
 
@@ -115,6 +122,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage("\nלא נמצאו רשומות CL עם ההגדרה הנוכחית " +
                                 $"(שכבות: {string.Join(", ", profile.Sections.Cl.LayerPatterns)}).\n" +
                                 "הרץ " + CivilDeliveryCommandNames.Setup + " כדי לבחור שכבות CL אחרות לפי מה שקיים בשרטוט.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction, "לא נמצאו רשומות CL עם ההגדרה הנוכחית.");
                 return;
             }
 
@@ -191,6 +199,9 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage(unchanged > 0
                     ? $"\nאין שינוי להחלה — {unchanged} חתכים מסומנים Unchanged, אך PLAN לבדו אינו ראיית read-back; הרץ PLAN מחדש לאחר שינוי או בחר חתך לבדיקה.\n"
                     : "\nאין רשומות READY או החרגות חתומות להחלה. בדוק את טבלת ה-PLAN.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.ApplyAction, unchanged > 0
+                    ? $"אין שינוי להחלה — {unchanged} חתכים מסומנים Unchanged."
+                    : "אין רשומות READY או החרגות חתומות להחלה.");
                 return;
             }
 
@@ -232,6 +243,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nAPPLY נכשל (בוצע rollback): {ex.Message}\n");
+                // Not recorded twice: the APPLY step recorded its own failure (CivilDeliveryUsage.Operation).
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.ApplyAction, "APPLY נכשל (בוצע rollback): " + ex.Message, ex);
                 return;
             }
 
@@ -248,6 +261,11 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                     : "\nAPPLY בוטל עם rollback מלא — השרטוט ללא חצי-יצירה.\n");
             foreach (var f in applyFindings)
                 ed.WriteMessage($"  [{f.Severity}] {f.Code}: {f.Title}\n");
+            if (!authoritativeApply)   // an uncommitted APPLY step already recorded itself as failed
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.ApplyAction, (_lastApply.Committed
+                        ? "APPLY נכשל לאחר commit — אין תוצאה מוסמכת; VERIFY ומסירה חסומים."
+                        : "APPLY בוטל עם rollback מלא.") +
+                    string.Concat(applyFindings.Take(3).Select(f => " " + f.Code + ": " + f.Title)));
         }
 
         private void RunVerify(
@@ -257,6 +275,7 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             if (_lastPlan == null || _lastApply == null)
             {
                 ed.WriteMessage("\nVERIFY דורש APPLY קודם באותה ריצה.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.VerifyAction, "VERIFY דורש APPLY קודם באותה ריצה.");
                 return;
             }
 
@@ -272,6 +291,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             catch (System.Exception ex)
             {
                 ed.WriteMessage($"\nVERIFY נכשל: {ex.Message}\n");
+                // Not recorded twice: the VERIFY step recorded its own failure (CivilDeliveryUsage.Operation).
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.VerifyAction, "VERIFY נכשל: " + ex.Message, ex);
                 return;
             }
 
@@ -292,6 +313,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
             ed.WriteMessage(authoritativeVerify
                 ? "\nסטטוס VERIFY כולל: VERIFIED ✓\n"
                 : $"\nסטטוס VERIFY כולל: FAILED ✗ ({verify.Status})\n");
+            if (!authoritativeVerify)   // a Failed verification already recorded its step as failed
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.VerifyAction, $"סטטוס VERIFY כולל: FAILED ({verify.Status})");
         }
 
         private static bool TryGetFreshProfile(
@@ -334,6 +357,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage(
                     $"\n{stage} סורב — פרופיל הפרויקט השתנה, נעלם או אינו קריא מאז PLAN: " +
                     $"{ex.Message}\nיש להריץ {CivilDeliveryCommandNames.Sections} מחדש.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction,
+                    $"{stage} סורב — פרופיל הפרויקט השתנה, נעלם או אינו קריא מאז PLAN: {ex.Message}", ex);
                 return false;
             }
         }
@@ -353,6 +378,8 @@ namespace MahodAI.Civil3D.Plugin.CivilDelivery.Commands
                 ed.WriteMessage(
                     $"\n✗ {stage} נחסם — התצוגה המקדימה לא נוקתה במלואה: {ex.Message}\n" +
                     "אין להמשיך ל-PLAN/APPLY עד שניסיון ניקוי נוסף מצליח.\n");
+                CivilDeliveryUsage.Failed(CivilDeliveryUsage.SectionsAction,
+                    $"{stage} נחסם — התצוגה המקדימה לא נוקתה במלואה: {ex.Message}", ex);
                 return false;
             }
         }
